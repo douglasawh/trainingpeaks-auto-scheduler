@@ -1,0 +1,62 @@
+# Copy this file to config.yaml and set the referenced environment variables in .env
+# NEVER commit config.yaml, .env, storage_state.json, or private ICS URLs to git.
+
+timezone: "America/Chicago"
+
+trainingpeaks:
+  # TrainingPeaks Premium Athlete Calendar Export URL (.ics)
+  # Settings -> Calendar -> Calendar Export
+  ics_url: "${TP_ICS_URL}"
+  calendar_url: "https://app.trainingpeaks.com/#calendar"
+  # Local Playwright storage state saved by `tp-scheduler login`
+  storage_state_path: "storage_state.json"
+
+# One or more Google Calendar secret iCal URLs (or local file:// paths for testing)
+calendars:
+  - name: "primary"
+    ics_url: "${GCAL_PRIMARY_ICS_URL}"
+    type: "ics"
+  # Example secondary calendars (uncomment and set env vars as needed):
+  # - name: "on-call"
+  #   ics_url: "${GCAL_ONCALL_ICS_URL}"
+  #   type: "ics"
+  # - name: "travel"
+  #   ics_url: "${GCAL_TRAVEL_ICS_URL}"
+  #   type: "ics"
+  # Optional Google Calendar API hook (see README.md; requires OAuth setup you manage locally):
+  # - name: "primary-api"
+  #   calendar_id: "primary"
+  #   type: "google_api"
+
+scheduling:
+  # Minutes of breathing room required before and after each busy calendar event
+  buffer_minutes: 15
+  # How many days ahead (including today) to evaluate conflicts
+  lookahead_days: 7
+  # Candidate start-time granularity in minutes
+  slot_step_minutes: 15
+  # Hard daily bounds for workout start/end times (24-hour local time)
+  earliest_hour: 5
+  latest_hour: 21
+  # Treat all-day calendar events as busy blocks if true (default false to avoid blocking on holidays/notes)
+  skip_all_day_busy: true
+  # Ordered preferred windows; earlier entries receive higher placement priority
+  preferred_windows:
+    - label: "morning"
+      start: "06:00"
+      end: "09:00"
+    - label: "evening"
+      start: "17:00"
+      end: "20:00"
+  # Daily blackout windows where workouts should never be scheduled
+  blackout_windows:
+    - label: "lunch-protected"
+      start: "12:00"
+      end: "13:00"
+
+playwright:
+  headless: true
+  timeout_ms: 15000
+  debug_dir: "debug_screenshots"
+  # Extra pause (ms) after saving an edit so TrainingPeaks persists the update cleanly
+  post_save_delay_ms: 1200
