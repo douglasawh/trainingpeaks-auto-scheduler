@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -115,3 +116,67 @@ def test_cli_sync_apply_invokes_client(
     assert "APPLY" in out
     assert "Applied 1 workout start-time update(s)" in out
     assert FakeClient.applied_batches == [1]
+
+
+def test_cli_export_events_writes_json_with_all_day_and_rwgps(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    tp_file = tmp_path / "tp.ics"
+    out_file = tmp_path / "tp-events.json"
+    tp_file.write_text(
+        """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:ev-1
+SUMMARY:Almanzo 100
+LOCATION:Spring Valley, MN
+DESCRIPTION:Route https://ridewithgps.com/routes/55443322
+DTSTART;VALUE=DATE:20270515
+DTEND;VALUE=DATE:20270516
+END:VEVENT
+END:VCALENDAR
+""",
+        encoding="utf-8",
+    )
+
+    exit_code = main(
+        [
+            "export-events",
+            "--config",
+            "config.example.yaml",
+            "--tp-ics",
+            str(tp_file),
+            "--output",
+            str(out_file),
+        ]
+    )
+    out = capsys.readouterr().out
+    assert exit_code == 0
+    assert "Exported 1 event(s)" in out
+    payload = json.loads(out_file.read_text(encoding="utf-8"))
+    assert payload["format"] == "tp-events-1"
+    assert len(payload["events"]) == 1
+    ev = payload["events"][0]
+    assert ev["title"] == "Almanzo 100"
+    assert ev["date"] == "2027-05-15"
+    assert ev["all_day"] is True
+    assert ev["rwgps_urls"] == ["https://ridewithgps.com/routes/55443322"]
+
+
+def test_export_failure_preserves_private_output(tmp_path, capsys, monkeypatch):
+    output = tmp_path / "tp-events.json"
+    output.write_text("previous", encoding="utf-8")
+    source = "https://example.invalid/private-feed-key"
+
+    def unavailable(url):
+        raise ValueError(url)
+
+    monkeypatch.setattr("tp_scheduler.cli.fetch_ics_text", unavailable)
+    args = ["export-events", "--config", "config.example.yaml", "--tp-ics", source, "-o", str(output)]
+    assert main(args) == 1
+    assert "private-feed-key" not in capsys.readouterr().err
+    assert output.read_text(encoding="utf-8") == "previous"
+    with pytest.raises(SystemExit) as exc:
+        main([*args, "--start-date", "2027-05-02", "--end-date", "2027-05-01"])
+    assert exc.value.code == 2

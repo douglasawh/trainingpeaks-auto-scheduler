@@ -3,14 +3,21 @@
 from __future__ import annotations
 
 import argparse
+import json
 import sys
 from collections.abc import Sequence
 from datetime import date, datetime, timedelta
 from pathlib import Path
+from tempfile import NamedTemporaryFile
 from zoneinfo import ZoneInfo
 
 from tp_scheduler.config import ConfigError, load_config
-from tp_scheduler.ics_parser import fetch_ics_text, parse_busy_blocks, parse_tp_workouts
+from tp_scheduler.ics_parser import (
+    fetch_ics_text,
+    parse_busy_blocks,
+    parse_tp_events,
+    parse_tp_workouts,
+)
 from tp_scheduler.models import AppConfig, BusyBlock, ScheduledChange
 from tp_scheduler.scheduler import plan_reschedules
 from tp_scheduler.tp_client import TrainingPeaksClient, save_login_session
@@ -151,6 +158,26 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Actually update conflicting workout start times in TrainingPeaks.",
     )
+    export_cmd = sub.add_parser(
+        "export-events",
+        help="Export TrainingPeaks VEVENT entries (including all-day) to tp-events.json.",
+    )
+    export_cmd.add_argument("--config", default="config.yaml", help="Path to YAML config file.")
+    export_cmd.add_argument("--tp-ics", help="Override TrainingPeaks ICS URL or local file path.")
+    export_cmd.add_argument(
+        "-o",
+        "--output",
+        default="tp-events.json",
+        help="Output JSON file path (default: tp-events.json).",
+    )
+    export_cmd.add_argument(
+        "--start-date",
+        help="Optional inclusive ISO start date (YYYY-MM-DD).",
+    )
+    export_cmd.add_argument(
+        "--end-date",
+        help="Optional inclusive ISO end date (YYYY-MM-DD).",
+    )
     return parser
 
 
@@ -195,6 +222,52 @@ def main(
             client = client_factory(cfg.trainingpeaks, cfg.playwright)
             applied = client.apply_changes(changes)
             print(f"Applied {applied} workout start-time update(s) in TrainingPeaks.")
+        return 0
+
+    if args.command == "export-events":
+        try:
+            start_d = date.fromisoformat(args.start_date) if args.start_date else None
+            end_d = date.fromisoformat(args.end_date) if args.end_date else None
+        except ValueError:
+            parser.error("Use YYYY-MM-DD for export dates.")
+        if start_d and end_d and start_d > end_d:
+            parser.error("--start-date must be on or before --end-date.")
+        out_path = Path(args.output)
+        if out_path.suffix.lower() != ".json":
+            parser.error("Select a .json file for the event export.")
+        try:
+            # Export only needs the TP feed and timezone, not other calendar credentials.
+            cfg = load_config(args.config, allow_missing_env=True)
+            tp_source = args.tp_ics or cfg.trainingpeaks.ics_url
+            if "${" in tp_source:
+                raise ConfigError("Missing feed configuration")
+            events = parse_tp_events(
+                fetch_ics_text(tp_source), cfg.timezone, start_date=start_d, end_date=end_d
+            )
+        except Exception:
+            # Calendar errors can include private feed URLs or raw calendar content.
+            print("Cannot export events. Check configuration, feed access and ICS format.", file=sys.stderr)
+            return 1
+
+        payload = {"format": "tp-events-1", "events": events}
+        # Write privately and atomically, including when replacing an older export.
+        temp_path = None
+        try:
+            with NamedTemporaryFile(
+                "w", encoding="utf-8", dir=out_path.parent,
+                prefix=".tp-events-", suffix=".tmp", delete=False,
+            ) as temp:
+                temp_path = Path(temp.name)
+                json.dump(payload, temp, indent=2)
+                temp.write("\n")
+            temp_path.replace(out_path)
+        except OSError:
+            print("Cannot save event export. Check destination permissions.", file=sys.stderr)
+            return 1
+        finally:
+            if temp_path is not None:
+                temp_path.unlink(missing_ok=True)
+        print(f"Exported {len(events)} event(s) to {out_path}")
         return 0
 
     return 1
