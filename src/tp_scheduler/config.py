@@ -7,6 +7,7 @@ import re
 from datetime import time
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
@@ -81,6 +82,10 @@ def load_config(path: str | Path, *, allow_missing_env: bool = False) -> AppConf
     data = _expand_env_vars(raw_data, allow_missing=allow_missing_env)
 
     tz_name = str(data.get("timezone", "America/Chicago"))
+    try:
+        ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        raise ConfigError(f"Invalid timezone '{tz_name}' in config.") from exc
 
     tp_raw = data.get("trainingpeaks") or {}
     if not tp_raw.get("ics_url"):

@@ -50,3 +50,17 @@ trainingpeaks:
     )
     with pytest.raises(ConfigError, match="MISSING_TP_URL"):
         load_config(cfg_file)
+
+
+def test_load_config_raises_on_invalid_timezone(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text(
+        """
+timezone: "America/Not_A_Real_Zone"
+trainingpeaks:
+  ics_url: "file:///tmp/tp.ics"
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError, match="Invalid timezone"):
+        load_config(cfg_file)

@@ -116,3 +116,70 @@ def test_plan_reschedules_returns_empty_when_no_conflicts() -> None:
     busy = [BusyBlock("primary", "Standup", _dt(9, 0), _dt(9, 30))]
     cfg = SchedulingConfig(buffer_minutes=15)
     assert plan_reschedules([workout], busy, cfg) == []
+
+
+def test_overlaps_with_buffer_across_utc_and_chicago() -> None:
+    from datetime import UTC
+
+    # 2026-12-24 09:00–10:00 CST == 15:00–16:00 UTC
+    w_start_utc = datetime(2026, 12, 24, 15, 0, tzinfo=UTC)
+    w_end_utc = datetime(2026, 12, 24, 16, 0, tzinfo=UTC)
+    b_start_chi = _dt(10, 10)  # 10m gap -> conflicts with 15m buffer
+    b_end_chi = _dt(11, 0)
+    assert overlaps_with_buffer(w_start_utc, w_end_utc, b_start_chi, b_end_chi, buffer_minutes=15)
+    assert not overlaps_with_buffer(w_start_utc, w_end_utc, b_start_chi, b_end_chi, buffer_minutes=10)
+
+
+def test_overlaps_with_buffer_exact_across_dst_spring_forward() -> None:
+    from datetime import UTC
+
+    # 2026-03-08 02:00 CST -> 03:00 CDT.
+    # 01:45 CST == 07:45 UTC; 03:00 CDT == 08:00 UTC (exact 15-minute real gap).
+    w_start = datetime(2026, 3, 8, 1, 0, tzinfo=TZ)
+    w_end = datetime(2026, 3, 8, 1, 45, tzinfo=TZ)
+    b_start = datetime(2026, 3, 8, 8, 0, tzinfo=UTC).astimezone(TZ)
+    b_end = datetime(2026, 3, 8, 8, 30, tzinfo=UTC).astimezone(TZ)
+    assert not overlaps_with_buffer(w_start, w_end, b_start, b_end, buffer_minutes=15)
+    assert overlaps_with_buffer(w_start, w_end, b_start, b_end, buffer_minutes=16)
+
+
+def test_generate_candidate_slots_dst_spring_forward_has_real_durations() -> None:
+    from datetime import UTC, date, timedelta
+
+    from tp_scheduler.scheduler import generate_candidate_slots
+
+    cfg = SchedulingConfig(earliest_hour=1, latest_hour=5, slot_step_minutes=30)
+    slots = generate_candidate_slots(date(2026, 3, 8), timedelta(minutes=60), cfg, TZ)
+    assert slots
+    for start, end in slots:
+        elapsed = end.astimezone(UTC) - start.astimezone(UTC)
+        assert elapsed == timedelta(minutes=60)
+        # Ensure round-tripping through UTC keeps the same wall-clock time (no gap times).
+        assert start.astimezone(UTC).astimezone(TZ).hour == start.hour
+        assert end.astimezone(UTC).astimezone(TZ).hour == end.hour
+
+
+def test_plan_reschedules_utc_workout_against_chicago_busy_block() -> None:
+    from datetime import UTC
+
+    # 15:00–16:00 UTC on 2026-12-24 == 09:00–10:00 CST in America/Chicago
+    workout = Workout(
+        "w-utc",
+        "Sweet Spot",
+        datetime(2026, 12, 24, 15, 0, tzinfo=UTC),
+        datetime(2026, 12, 24, 16, 0, tzinfo=UTC),
+    )
+    busy = [BusyBlock("primary", "Standup", _dt(9, 15), _dt(9, 45))]
+    cfg = SchedulingConfig(buffer_minutes=15, earliest_hour=6, latest_hour=15)
+    changes = plan_reschedules([workout], busy, cfg, tz_name="America/Chicago")
+    assert len(changes) == 1
+    assert changes[0].status == "move"
+    assert changes[0].proposed_start is not None
+    assert changes[0].proposed_start.tzinfo == TZ
+    assert not overlaps_with_buffer(
+        changes[0].proposed_start,
+        changes[0].proposed_end,  # type: ignore[arg-type]
+        busy[0].start,
+        busy[0].end,
+        buffer_minutes=15,
+    )

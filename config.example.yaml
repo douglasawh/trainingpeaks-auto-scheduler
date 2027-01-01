@@ -38,7 +38,7 @@ scheduling:
   # Hard daily bounds for workout start/end times (24-hour local time)
   earliest_hour: 5
   latest_hour: 21
-  # Treat all-day calendar events as busy blocks if true (default false to avoid blocking on holidays/notes)
+  # Skip all-day calendar events when true (default true to avoid blocking on holidays/notes)
   skip_all_day_busy: true
   # Ordered preferred windows; earlier entries receive higher placement priority
   preferred_windows:

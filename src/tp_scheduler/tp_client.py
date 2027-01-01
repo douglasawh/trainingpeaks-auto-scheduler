@@ -22,6 +22,11 @@ class SessionStateMissingError(FileNotFoundError):
     """Raised when the saved Playwright storage_state.json file does not exist."""
 
 
+def _escape_selector_text(value: str) -> str:
+    """Escape backslashes and double quotes for safe embedding inside selector strings."""
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
 def save_login_session(
     storage_state_path: str | Path,
     calendar_url: str = "https://app.trainingpeaks.com/#calendar",
@@ -73,7 +78,7 @@ class TrainingPeaksClient:
     def _capture_debug(self, page: Any, label: str, error: Exception) -> None:
         """Save a screenshot and diagnostic JSON payload on selector or interaction failure."""
         self._debug_dir.mkdir(parents=True, exist_ok=True)
-        stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        stamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         safe_label = "".join(c if c.isalnum() or c in "-_" else "_" for c in label)[:40]
         screenshot_path = self._debug_dir / f"{stamp}_{safe_label}.png"
         log_path = self._debug_dir / f"{stamp}_{safe_label}.json"
@@ -117,13 +122,16 @@ class TrainingPeaksClient:
 
         date_str = change.workout.start.strftime("%Y-%m-%d")
         title = change.workout.title
+        safe_title = _escape_selector_text(title)
         new_time_str = self._format_tp_time(change.proposed_start)
 
         try:
             day_candidates = tuple(tpl.format(date=date_str) for tpl in self.selectors.day_cell_templates)
             day_cell = self._first_visible_locator(page, day_candidates, f"day cell {date_str}")
 
-            card_candidates = tuple(tpl.format(title=title) for tpl in self.selectors.workout_card_templates)
+            card_candidates = tuple(
+                tpl.format(title=safe_title) for tpl in self.selectors.workout_card_templates
+            )
             card = self._first_visible_locator(day_cell, card_candidates, f"workout card '{title}'")
             card.click(timeout=self.pw_config.timeout_ms)
 

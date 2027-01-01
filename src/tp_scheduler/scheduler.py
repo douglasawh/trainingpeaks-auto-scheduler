@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from tp_scheduler.models import BusyBlock, ScheduledChange, SchedulingConfig, TimeWindow, Workout
@@ -30,9 +30,25 @@ def overlaps_with_buffer(
     busy_end: datetime,
     buffer_minutes: int,
 ) -> bool:
-    """Return True if [start, end) overlaps [busy_start - buffer, busy_end + buffer)."""
+    """Return True if [start, end) overlaps [busy_start - buffer, busy_end + buffer).
+
+    Converts aware datetimes to UTC before applying the buffer so DST transitions
+    always enforce exact elapsed minutes.
+    """
     buf = timedelta(minutes=buffer_minutes)
-    return start < (busy_end + buf) and end > (busy_start - buf)
+    if start.tzinfo is not None and end.tzinfo is not None:
+        s_utc = start.astimezone(UTC)
+        e_utc = end.astimezone(UTC)
+    else:
+        s_utc, e_utc = start, end
+
+    if busy_start.tzinfo is not None and busy_end.tzinfo is not None:
+        bs_utc = busy_start.astimezone(UTC)
+        be_utc = busy_end.astimezone(UTC)
+    else:
+        bs_utc, be_utc = busy_start, busy_end
+
+    return s_utc < (be_utc + buf) and e_utc > (bs_utc - buf)
 
 
 def find_conflicting_blocks(
@@ -54,21 +70,28 @@ def generate_candidate_slots(
     config: SchedulingConfig,
     tz: ZoneInfo,
 ) -> list[tuple[datetime, datetime]]:
-    """Generate candidate [start, end] slots on ``day`` respecting hours and blackout windows."""
-    if config.latest_hour == 24:
-        day_end = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=tz)
-    else:
-        day_end = datetime(day.year, day.month, day.day, config.latest_hour, 0, tzinfo=tz)
+    """Generate candidate [start, end] slots on ``day`` respecting hours and blackout windows.
 
-    cursor = datetime(day.year, day.month, day.day, config.earliest_hour, 0, tzinfo=tz)
+    Stepping and duration addition occur in UTC so DST spring-forward gaps never produce
+    nonexistent wall times and fall-back transitions preserve true elapsed workout duration.
+    """
+    if config.latest_hour == 24:
+        day_end_local = datetime.combine(day + timedelta(days=1), datetime.min.time(), tzinfo=tz)
+    else:
+        day_end_local = datetime(day.year, day.month, day.day, config.latest_hour, 0, tzinfo=tz)
+
+    day_start_local = datetime(day.year, day.month, day.day, config.earliest_hour, 0, tzinfo=tz)
+    cursor_utc = day_start_local.astimezone(UTC)
+    day_end_utc = day_end_local.astimezone(UTC)
     step = timedelta(minutes=config.slot_step_minutes)
     candidates: list[tuple[datetime, datetime]] = []
 
-    while cursor + duration <= day_end:
-        slot_end = cursor + duration
-        if not any(bw.overlaps_interval(cursor, slot_end) for bw in config.blackout_windows):
-            candidates.append((cursor, slot_end))
-        cursor += step
+    while cursor_utc + duration <= day_end_utc:
+        slot_start = cursor_utc.astimezone(tz)
+        slot_end = (cursor_utc + duration).astimezone(tz)
+        if not any(bw.overlaps_interval(slot_start, slot_end) for bw in config.blackout_windows):
+            candidates.append((slot_start, slot_end))
+        cursor_utc += step
 
     return candidates
 
@@ -124,9 +147,10 @@ def plan_reschedules(
 
     changes: list[ScheduledChange] = []
     for workout, hits in conflicting:
+        duration_utc = workout.end.astimezone(UTC) - workout.start.astimezone(UTC)
         candidates = generate_candidate_slots(
-            workout.start.date(),
-            workout.duration,
+            workout.start.astimezone(tz).date(),
+            duration_utc,
             config,
             tz,
         )

@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Protocol
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 from zoneinfo import ZoneInfo
 
 import requests
@@ -39,7 +39,7 @@ def fetch_ics_text(url_or_path: str, *, timeout: int = 20) -> str:
         resp.raise_for_status()
         return resp.text
     if parsed.scheme == "file":
-        return Path(parsed.path).read_text(encoding="utf-8")
+        return Path(unquote(parsed.path)).read_text(encoding="utf-8")
     local_path = Path(url_or_path)
     if local_path.is_file():
         return local_path.read_text(encoding="utf-8")
@@ -78,12 +78,16 @@ def _extract_event_bounds(
     if dtend_prop is not None:
         end_dt, _ = _to_local_datetime(dtend_prop.dt, tz)
     elif duration_prop is not None:
-        end_dt = start_dt + duration_prop.dt
+        if is_all_day:
+            end_dt = start_dt + duration_prop.dt
+        else:
+            # Perform elapsed-time addition in UTC so DST transitions preserve true duration.
+            end_dt = (start_dt.astimezone(UTC) + duration_prop.dt).astimezone(tz)
     elif is_all_day:
         end_dt = start_dt + timedelta(days=1)
     else:
         # Default fallback for timed events without DTEND/DURATION
-        end_dt = start_dt + timedelta(hours=1)
+        end_dt = (start_dt.astimezone(UTC) + timedelta(hours=1)).astimezone(tz)
 
     if end_dt <= start_dt:
         return None
@@ -96,7 +100,9 @@ def _in_date_window(
     start_date: date | None,
     end_date: date | None,
 ) -> bool:
-    if start_date is not None and end_dt.date() < start_date:
+    """Return True if half-open interval [start_dt, end_dt) overlaps [start_date, end_date]."""
+    effective_end_date = (end_dt - timedelta(microseconds=1)).date()
+    if start_date is not None and effective_end_date < start_date:
         return False
     if end_date is not None and start_dt.date() > end_date:
         return False

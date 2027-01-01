@@ -151,3 +151,64 @@ def test_fetch_ics_text_local_file_and_uri(tmp_path: Path) -> None:
     ics_file.write_text(SAMPLE_TP_ICS, encoding="utf-8")
     assert "Z2 Endurance Ride" in fetch_ics_text(str(ics_file))
     assert "Z2 Endurance Ride" in fetch_ics_text(ics_file.as_uri())
+
+
+def test_parse_busy_blocks_all_day_does_not_leak_into_next_day() -> None:
+    # RFC 5545 DTEND for all-day events is exclusive (2026-12-25 00:00 means Dec 24 only).
+    blocks = parse_busy_blocks(
+        SAMPLE_GCAL_ICS,
+        "travel",
+        "America/Chicago",
+        start_date=date(2026, 12, 25),
+        end_date=date(2026, 12, 25),
+        skip_all_day=False,
+    )
+    assert blocks == []
+
+
+def test_parse_tp_workouts_duration_across_dst_spring_forward() -> None:
+    # 2026-03-08 02:00 CST -> 03:00 CDT in America/Chicago.
+    # A 2-hour workout starting at 01:00 CST must end at 04:00 CDT (2 real elapsed hours).
+    spring_ics = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:tp-dst-spring
+SUMMARY:Overnight Trainer
+DTSTART;TZID=America/Chicago:20260308T010000
+DURATION:PT2H
+END:VEVENT
+END:VCALENDAR
+"""
+    workouts = parse_tp_workouts(spring_ics, "America/Chicago")
+    assert len(workouts) == 1
+    w = workouts[0]
+    assert w.start.hour == 1 and w.start.utcoffset().total_seconds() == -6 * 3600
+    assert w.end.hour == 4 and w.end.utcoffset().total_seconds() == -5 * 3600
+
+
+def test_parse_tp_workouts_duration_across_dst_fall_back() -> None:
+    # 2026-11-01 02:00 CDT -> 01:00 CST in America/Chicago.
+    # A 2-hour workout starting at 01:00 CDT (06:00 UTC) must end at 02:00 CST (08:00 UTC).
+    fall_ics = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:tp-dst-fall
+SUMMARY:Early Ultra Start
+DTSTART:20261101T060000Z
+DURATION:PT2H
+END:VEVENT
+END:VCALENDAR
+"""
+    workouts = parse_tp_workouts(fall_ics, "America/Chicago")
+    assert len(workouts) == 1
+    w = workouts[0]
+    assert w.start.hour == 1 and w.start.utcoffset().total_seconds() == -5 * 3600
+    assert w.end.hour == 2 and w.end.utcoffset().total_seconds() == -6 * 3600
+
+
+def test_fetch_ics_text_file_uri_with_spaces(tmp_path: Path) -> None:
+    nested = tmp_path / "my calendars"
+    nested.mkdir()
+    ics_file = nested / "tp feed.ics"
+    ics_file.write_text(SAMPLE_TP_ICS, encoding="utf-8")
+    assert "Z2 Endurance Ride" in fetch_ics_text(ics_file.as_uri())

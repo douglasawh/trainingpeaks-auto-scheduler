@@ -157,3 +157,52 @@ def test_missing_storage_state_raises_clear_error(tmp_path: Path) -> None:
     )
     with pytest.raises(SessionStateMissingError, match="tp-scheduler login"):
         client.apply_changes([_sample_change()])
+
+
+def test_apply_changes_escapes_quotes_in_workout_title(tmp_path: Path) -> None:
+    actions: list[str] = []
+    title = 'Z2 "Base" Ride'
+    escaped = 'Z2 \\"Base\\" Ride'
+    card = FakeLocator(visible=True, actions=actions, name="card")
+    day_cell = FakeLocator(visible=True, actions=actions, name="day")
+    day_cell.children[f'.activityHeader:has-text("{escaped}")'] = card
+
+    time_input = FakeLocator(visible=True, actions=actions, name="time")
+    save_btn = FakeLocator(visible=True, actions=actions, name="save")
+    modal = FakeLocator(visible=True, actions=actions, name="modal")
+    modal.children['[data-cy="planned-start-time"]'] = time_input
+    modal.children['[data-cy="save-and-close"]'] = save_btn
+
+    page = FakePage(
+        {
+            '[data-date="2026-12-24"]': day_cell,
+            '[data-cy="workout-quick-view"]': modal,
+        },
+        actions,
+    )
+    w = Workout(
+        "w-quote",
+        title,
+        datetime(2026, 12, 24, 9, 0, tzinfo=TZ),
+        datetime(2026, 12, 24, 10, 0, tzinfo=TZ),
+    )
+    b = BusyBlock(
+        "primary",
+        "Standup",
+        datetime(2026, 12, 24, 9, 0, tzinfo=TZ),
+        datetime(2026, 12, 24, 9, 30, tzinfo=TZ),
+    )
+    change = ScheduledChange(
+        workout=w,
+        conflicts=(b,),
+        proposed_start=datetime(2026, 12, 24, 7, 0, tzinfo=TZ),
+        proposed_end=datetime(2026, 12, 24, 8, 0, tzinfo=TZ),
+        status="move",
+    )
+    client = TrainingPeaksClient(
+        TrainingPeaksConfig(ics_url="file:///tmp/tp.ics"),
+        PlaywrightConfig(debug_dir=str(tmp_path / "dbg"), post_save_delay_ms=50),
+        page=page,
+    )
+    assert client.apply_changes([change]) == 1
+    assert "fill:time=7:00 AM" in actions
