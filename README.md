@@ -1,5 +1,7 @@
 # trainingpeaks-auto-scheduler
 
+**Pull requests are welcome!** I’d love help with scheduling edge cases, calendar compatibility, and documentation. Please use synthetic calendar data in examples and tests.
+
 Automatically detect conflicts between planned TrainingPeaks workouts and your Google Calendar busy blocks, then shift conflicting workout start times directly inside the TrainingPeaks web UI via Playwright so **FuelIn** updates automatically.
 
 Licensed under the **GNU Affero General Public License v3.0 (AGPL-3.0)** — see [`LICENSE`](LICENSE).
