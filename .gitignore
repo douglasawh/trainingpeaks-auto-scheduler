@@ -49,3 +49,8 @@ env/
 .DS_Store
 .AppleDouble
 .LSOverride
+
+# Private calendar inputs and generated Gravel Scout exports
+*.ics
+tp-events*.json
+.tp-events-*.tmp

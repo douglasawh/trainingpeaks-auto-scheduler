@@ -5,7 +5,13 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
-from tp_scheduler.ics_parser import fetch_ics_text, parse_busy_blocks, parse_tp_workouts
+from tp_scheduler.ics_parser import (
+    extract_rwgps_urls,
+    fetch_ics_text,
+    parse_busy_blocks,
+    parse_tp_events,
+    parse_tp_workouts,
+)
 
 SAMPLE_TP_ICS = """BEGIN:VCALENDAR
 VERSION:2.0
@@ -212,3 +218,75 @@ def test_fetch_ics_text_file_uri_with_spaces(tmp_path: Path) -> None:
     ics_file = nested / "tp feed.ics"
     ics_file.write_text(SAMPLE_TP_ICS, encoding="utf-8")
     assert "Z2 Endurance Ride" in fetch_ics_text(ics_file.as_uri())
+
+
+def test_extract_rwgps_urls_deduplicates_and_strips_trailing_punctuation() -> None:
+    urls = extract_rwgps_urls(
+        "Route: https://ridewithgps.com/routes/45678901. Also see www: "
+        "http://www.ridewithgps.com/routes/45678901?privacy=abc and "
+        "https://ridewithgps.com/routes/12345678)"
+    )
+    assert urls == [
+        "https://ridewithgps.com/routes/45678901",
+        "https://ridewithgps.com/routes/12345678",
+    ]
+
+
+def test_parse_tp_events_keeps_all_day_and_extracts_fields() -> None:
+    ics = """BEGIN:VCALENDAR
+VERSION:2.0
+BEGIN:VEVENT
+UID:race-allday
+SUMMARY:State TT Championship
+LOCATION:Stillwater, MN
+DESCRIPTION:Course map: https://ridewithgps.com/routes/99887766
+DTSTART;VALUE=DATE:20270615
+DTEND;VALUE=DATE:20270616
+END:VEVENT
+BEGIN:VEVENT
+UID:group-timed
+SUMMARY:Northfield Gravel Social
+LOCATION:Northfield, MN
+DESCRIPTION:Rollout 8am
+DTSTART:20270620T130000Z
+DTEND:20270620T153000Z
+END:VEVENT
+BEGIN:VEVENT
+UID:cancelled-ev
+STATUS:CANCELLED
+SUMMARY:Cancelled Crit
+DTSTART;VALUE=DATE:20270622
+DTEND;VALUE=DATE:20270623
+END:VEVENT
+END:VCALENDAR
+"""
+    events = parse_tp_events(ics, "America/Chicago")
+    assert len(events) == 2
+    ev1, ev2 = events
+    assert ev1 == {
+        "title": "State TT Championship",
+        "date": "2027-06-15",
+        "all_day": True,
+        "location": "Stillwater, MN",
+        "description": "Course map: https://ridewithgps.com/routes/99887766",
+        "rwgps_urls": ["https://ridewithgps.com/routes/99887766"],
+    }
+    assert ev2["title"] == "Northfield Gravel Social"
+    assert ev2["date"] == "2027-06-20"
+    assert ev2["all_day"] is False
+    assert ev2["location"] == "Northfield, MN"
+    assert ev2["rwgps_urls"] == []
+
+
+def test_parse_tp_events_respects_date_window() -> None:
+    events = parse_tp_events(
+        SAMPLE_TP_ICS,
+        "America/Chicago",
+        start_date=date(2026, 12, 24),
+        end_date=date(2026, 12, 24),
+    )
+    titles = [str(e["title"]) for e in events]
+    assert "Rest Day Note" in titles
+    assert "Z2 Endurance Ride" in titles
+    assert "Threshold Run" in titles
+    assert "Cancelled Swim" not in titles

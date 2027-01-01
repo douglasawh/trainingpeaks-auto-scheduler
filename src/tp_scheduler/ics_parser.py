@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Protocol
@@ -203,3 +204,70 @@ def parse_busy_blocks(
 
     blocks.sort(key=lambda b: (b.start, b.end, b.source))
     return blocks
+
+
+RWGPS_ROUTE_URL_RE = re.compile(
+    r"https?://(?:www\.)?ridewithgps\.com/routes/(\d+)",
+    re.IGNORECASE,
+)
+
+
+def extract_rwgps_urls(*texts: str) -> list[str]:
+    """Extract deduplicated canonical RideWithGPS route URLs from text fields."""
+    seen: set[str] = set()
+    urls: list[str] = []
+    for text in texts:
+        if not text:
+            continue
+        for match in RWGPS_ROUTE_URL_RE.finditer(text):
+            route_id = match.group(1)
+            canonical = f"https://ridewithgps.com/routes/{route_id}"
+            if canonical not in seen:
+                seen.add(canonical)
+                urls.append(canonical)
+    return urls
+
+
+def parse_tp_events(
+    ics_text: str,
+    tz_name: str = "America/Chicago",
+    *,
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> list[dict[str, object]]:
+    """Parse TrainingPeaks VEVENT entries (including all-day events) for route matching."""
+    tz = ZoneInfo(tz_name)
+    cal = Calendar.from_ical(ics_text)
+    events: list[dict[str, object]] = []
+
+    for component in cal.walk("VEVENT"):
+        status = str(component.get("STATUS", "")).upper()
+        if status == "CANCELLED":
+            continue
+
+        bounds = _extract_event_bounds(component, tz)
+        if bounds is None:
+            continue
+        start_dt, end_dt, is_all_day = bounds
+        if not _in_date_window(start_dt, end_dt, start_date, end_date):
+            continue
+
+        title = str(component.get("SUMMARY", "Untitled Event")).strip()
+        location = str(component.get("LOCATION", "")).strip()
+        description = str(component.get("DESCRIPTION", "")).strip()
+        url_field = str(component.get("URL", "")).strip()
+        rwgps_urls = extract_rwgps_urls(description, url_field, location)
+
+        events.append(
+            {
+                "title": title,
+                "date": start_dt.date().isoformat(),
+                "all_day": bool(is_all_day),
+                "location": location,
+                "description": description,
+                "rwgps_urls": rwgps_urls,
+            }
+        )
+
+    events.sort(key=lambda e: (str(e["date"]), str(e["title"])))
+    return events

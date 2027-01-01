@@ -12,7 +12,7 @@ FuelIn reads planned sessions (including start times, duration, and intensity) d
 
 - **Scheduling & Conflict Engine** (`src/tp_scheduler/ics_parser.py`, `scheduler.py`, `models.py`) — Pure Python, fully unit-testable. Parses TrainingPeaks and Google Calendar `.ics` feeds, handles timezones (`America/Chicago` by default, DST-aware via `zoneinfo`), detects overlaps with configurable buffers, respects daily bounds/preferred windows/blackouts, and avoids colliding rescheduled workouts with other workouts.
 - **Isolated Playwright Selector Layer** (`src/tp_scheduler/tp_selectors.py`, `tp_client.py`) — All TrainingPeaks web UI CSS/ARIA/text selectors live in `tp_selectors.py` with ordered fallback chains. Failures automatically save a full-page screenshot and JSON diagnostic log to `debug_screenshots/`.
-- **CLI** (`src/tp_scheduler/cli.py`) — Entrypoint `tp-scheduler` supporting `login`, `check-config`, and `sync` (defaults to `--dry-run`; requires explicit `--apply` to edit TrainingPeaks).
+- **CLI** (`src/tp_scheduler/cli.py`) — Entrypoint `tp-scheduler` supporting `login`, `check-config`, `export-events` and `sync` (defaults to `--dry-run`; requires explicit `--apply` to edit TrainingPeaks).
 
 ## Quickstart (macOS)
 
@@ -82,6 +82,21 @@ tp-scheduler sync --config config.example.yaml \
   --gcal-ics path/to/gcal.ics \
   --start-date 2026-12-23
 ```
+
+## Export a calendar to Gravel Scout
+
+Run the following with a local calendar and the example timezone settings, or use
+`--config config.yaml` without `--tp-ics` for the configured feed.
+
+```bash
+tp-scheduler export-events --config config.example.yaml --tp-ics calendar.ics -o tp-events.json
+```
+
+Use `--start-date YYYY-MM-DD` and `--end-date YYYY-MM-DD` for an inclusive date window.
+The export includes all-day events, converts timed entries to the configured timezone,
+skips cancelled entries and extracts RideWithGPS links. It makes no scheduling changes.
+Keep the JSON private. It includes names, locations, dates and descriptions. Import it
+under **Match RideWithGPS route / GPX** in Gravel Scout or pass it to the local digest.
 
 ## Optional Scheduling (macOS `launchd` / `cron`)
 
